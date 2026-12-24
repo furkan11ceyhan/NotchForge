@@ -1,67 +1,110 @@
 # NotchForge
 
-**Modüler macOS menü çubuğu araç takımı (Vorssaint benzeri) + MacBook Dinamik Ada (Dynamic Island)**
+NotchForge is a macOS menu bar utility and notch panel written in Swift, SwiftUI, and AppKit. It packs a handful of everyday tools into one app, and each module can be turned off completely when you do not want it running. Everything stays on your Mac with no accounts and no telemetry. The interface supports both English and Turkish.
 
-Tamamen Swift, SwiftUI ve AppKit ile yerel (local-first) olarak geliştirilmiştir. Hesap gerektirmez, telemetri toplamaz. Türkçe (`TR`) ve İngilizce (`EN`) arayüz desteği vardır.
+## The notch panel
 
-## Özellikler
+On notched MacBooks, NotchForge sits flush inside the camera housing and stays completely hidden while closed. Moving the cursor to the notch expands it with a short, adjustable open and close delay. On external displays without a notch, it floats as a dark pill near the top edge.
 
-### MacBook Dinamik Ada (`DynamicIsland`)
-- Gerçek çentikli (Notched) MacBook ekranlarında çentiğin içine oturan konkav kulaklı yüzey (`NotchShape`); çentiksiz / harici ekranlarda üstte yüzen ada görünümü.
-- Kapalıyken fiziksel çentik içinde tamamen gizlidir (isteğe bağlı **canlı etkinlik kanatları** Ayarlar'dan açılabilir); üzerine gelince ayarlanabilir açılma/kapanma gecikmesiyle yay animasyonuyla genişler.
-- Dosya sürüklerken otomatik **Raf (Shelf)** sekmesine geçer; tam ekranda gizleme seçeneği vardır.
-- **Medya**: Spotify / Apple Music ve arka plan tarayıcı medyası (Chrome, Safari, Brave, Arc, Edge, Firefox — YouTube kapak görseli dahil) + evrensel medya tuşları.
-- **Dosya Rafı (Shelf)**: Dosya, görsel, URL veya metin sürükle-bırak ve tekrar dışarı sürükleme, Finder'da göster, paylaş.
-- **Hızlı Kontrol Merkezi**: Canlı CPU/RAM/Pil göstergeleri, Mikrofon Susturma, Uyanık Tut, Önbellek Temizle, URL Temizle, Ekran OCR ve **Odak / Pomodoro Sayacı**.
-- **Kamera Aynası**: Yalnızca Ayna sekmesi açıkken çalışan gizlilik odaklı canlı önizleme.
-- **Canlı HUD Bildirimleri**: Şarj/pil, mikrofon, ses cihazı, pencere yaslama, URL temizleme, önbellek temizliği, OCR ve sistem eşik uyarıları.
+Inside the expanded panel you get four tabs:
 
-### 8 Modüler Araç Kategorisi
-Modüllerin herhangi birini **Modül Yöneticisi**'nden veya hazır profillerle (*Tam Paket, Minimal, Geliştirici, İçerik Üretici, Sadece Ada*) açıp kapatabilirsiniz. Kapatılan modül tamamen durdurulur (`0 CPU`) ve arayüzden kaldırılır.
+- Media controls for Spotify, Apple Music, and browser playback (Chrome, Safari, Brave, Arc, Edge, Firefox), including YouTube thumbnails when available.
+- A drag-and-drop shelf for files, images, links, and snippets. Dragging a file near the top of the screen opens the shelf automatically.
+- Quick controls with CPU, RAM, and battery readouts, mic mute, Keep Awake, link cleaning, one-click cache cleaning, screen OCR, and a focus timer.
+- A camera mirror that starts only while the Mirror tab is open and stops as soon as you switch tabs or close the panel.
 
-1. **Dinamik Ada**: Çentik çevresinde medya, raf, hızlı kontrol merkezi, kamera aynası ve HUD.
-2. **Sistem İzleyici & Güç Kartı**: Koyu kart arayüzünde canlı CPU/RAM/Güç/Pil **alan grafikleri (sparkline)**, pil sıcaklığı, sistem & pil güç tüketimi (`W`), kalan pil süresi, pil sağlığı/döngü sayısı, önemli enerji kullanan uygulamalar ve ağ hızı.
-3. **Ses & Mikser**: Çıkış/giriş cihazı seçimi, ana ses, mikrofon susturma, canlı ses çıkış göstergesi, Music/Spotify doğrudan ses kontrolü ve Apple Music otomatik açılış engelleyici.
-4. **Pencere & Dock**:
-   - **Birebir Rectangle kısayolları**: Yarımlar (`⌥⌘←/→/↑/↓`), Çeyrekler (`⌃⌘←/→`, `⌃⇧⌘←/→`), Üçte birler, Tamamını Kapla (`⌥⌘F`), Azami Yükseklik / Büyüt / Küçült (`⌃⌥⇧↑/→/←`), Orta (`⌥⌘C`), Önceki Boyuta Getir (`⌃⌥⌫`), Sonraki/Önceki Ekran (`⌃⌥⌘→/←`).
-   - **`⌘Tab` Pencere Değiştirici** *(açılıp kapanabilir)*: Açık ve simge durumundaki tüm pencereleri önizleme kartlarıyla listeler (`Tab`/`←→` seç, `W` kapat, `M` küçült, `Esc` iptal).
-   - **Dock Hover Önizleme** *(açılıp kapanabilir)*: `autohide` Dock dahil uygulama pencerelerini ve Safari/Chrome/Brave/Arc/Edge sekmelerini önizler.
-   - Çoklu Space & tam ekran pencere algılama, kenara sürükleyerek yaslama ve son pencere kapanınca uygulamayı kapatma seçeneği.
-5. **Fare, Klavye & Güç**: Harici fare için ters kaydırma, yumuşak kaydırma (dikey + yatay), fare ivmesini kapatma, yan tuş atamaları, dinamik metin kısaltmaları (`;date`, `;iso`, `;time`, `;shrug`) ve **Uyanık Tut (Keep Awake)**.
-6. **Pano & URL Araçları**: Şifre yöneticilerini atlayan gizlilik odaklı pano geçmişi, düz metin yapıştırma ve otomatik takip parametresi (`utm_*`, `fbclid`, `gclid`, `si`, vb.) temizleyici.
-7. **Ekran Yakalama & OCR**: Alan/pencere/tam ekran çekimi, Dinamik Ada rafına otomatik gönderme ve yerel Apple **Vision** OCR (`tr-TR`, `en-US`).
-8. **Önbellek & RAM Temizleyici**: Canlı RAM dosya/temizlenebilir/serbest bellek dökümü, `/usr/sbin/purge` + DNS temizliği (Touch ID / yönetici onaylı) ve korumalı iCloud/sistem klasörlerini atlayan güvenli disk önbelleği temizleyici.
+If you prefer small Live Activity wings next to the notch while media is playing or a timer is running, you can turn them on in Settings under Dynamic Island. By default they stay off. You can also hide the panel on fullscreen Spaces.
 
-## Gereksinimler
-- Apple Silicon veya Intel Mac, **macOS 14 Sonoma** veya üzeri
-- Kaynaktan derlemek için Swift 6 / Command Line Tools (tam Xcode gerekmez)
+## Modules
 
-## Kurulum
+Every module can be toggled individually in Settings or switched with presets (Full Suite, Minimal, Developer, Creator, Island Only). Turning a module off stops its timers, event taps, and background polling.
 
-### Hazır Uygulama (Releases)
-GitHub Releases sayfasından `NotchForge-v1.0.0-macos.zip` dosyasını indirip açın, `NotchForge.app` paketini `/Applications` klasörüne taşıyın ve çalıştırın.
+### System and power monitor
 
-### Kaynaktan Derleme ve Kurulum
+The menu bar popover opens to a dark card view modeled around quick hardware checks. For power and battery it tracks charge percentage, battery temperature, system and battery wattage, estimated remaining time, cycle count, health percentage, and a rolling graph of recent charge and power draw. An expandable row lists the apps currently using the most CPU. The system tab shows live CPU, memory, optional GPU, and network throughput.
+
+### Audio
+
+Switch default input and output devices, adjust master output volume, mute or unmute the microphone, and block Apple Music from opening on its own when headphones connect. Active apps outputting audio are marked with a live indicator. Music and Spotify expose working per-app volume sliders directly.
+
+### Windows and Dock
+
+Window management covers edge dragging, a multi-Space open window list, optional quit-on-last-window-close, and global tiling shortcuts:
+
+| Action | Shortcut |
+| --- | --- |
+| Left half | `Option+Command+Left` |
+| Right half | `Option+Command+Right` |
+| Top half | `Option+Command+Up` |
+| Bottom half | `Option+Command+Down` |
+| Top left / Top right | `Control+Command+Left` / `Right` |
+| Bottom left / Bottom right | `Control+Shift+Command+Left` / `Right` |
+| Maximize | `Option+Command+F` |
+| Maximize height | `Control+Option+Shift+Up` |
+| Make larger / Make smaller | `Control+Option+Shift+Right` / `Left` |
+| Center | `Option+Command+C` |
+| Restore previous size | `Control+Option+Delete` |
+| Next / Previous display | `Control+Option+Command+Right` / `Left` |
+
+Center half, thirds, two-thirds, and almost maximize are available from the menu bar popover.
+
+Two extra window features can be toggled independently:
+
+- `Command+Tab` replacement that lists individual open and minimized windows across Spaces. Use `Tab`, `Shift+Tab`, or the arrow keys to move, `W` to close a window, `M` to minimize or restore it, and `Esc` to cancel. Turn it off to fall back to standard macOS app switching.
+- Dock hover previews that show open windows when you rest the cursor on an app icon, including when the Dock is set to auto-hide. For Safari, Chrome, Brave, Arc, and Edge, the preview also lists open tabs so you can jump straight to one.
+
+### Mouse, keyboard, and sleep
+
+Discrete external mouse wheels can be inverted or smoothed on both vertical and horizontal axes without changing trackpad scrolling. You can also turn off mouse acceleration, assign actions to extra side buttons (3 and 4), prevent display sleep with Keep Awake presets, and expand text snippets such as `;date`, `;iso`, `;time`, and `;shrug`.
+
+### Clipboard and links
+
+NotchForge keeps a local clipboard history with pinning and search-friendly single-line previews, skipping entries flagged as concealed or transient by password managers. It includes a plain-text paste command and a link cleaner that strips common tracking query parameters (`utm_*`, `fbclid`, `gclid`, `si`, `igshid`, and similar) automatically or on demand.
+
+### Screen capture and OCR
+
+Grab an area, a window, or the full screen and copy the result to your clipboard and optionally the notch shelf. Screen OCR runs macOS Vision locally for English and Turkish text recognition and copies what it finds straight to the clipboard.
+
+### RAM and cache cleaner
+
+Shows how much memory is currently in cached files, purgeable pages, and free memory using Mach `host_statistics64`. Flushing RAM runs `/usr/sbin/purge` (with an optional DNS flush) through the normal macOS administrator or Touch ID prompt. On disk, it scans and clears user app caches, browser caches, logs, temporary files older than 10 minutes, and opt-in developer caches (`DerivedData`, SwiftPM, Homebrew, npm, pip) while skipping protected system and iCloud folders, personal directories, and symlinks pointing outside the cache root.
+
+## Requirements
+
+- macOS 14 Sonoma or later
+- To build from source: Swift 6 and Apple Command Line Tools (full Xcode is not required)
+
+## Installation
+
+### Download the built app
+
+Grab `NotchForge-v1.0.0-macos.zip` from the [Releases](https://github.com/furkan11ceyhan-lang/NotchForge/releases/tag/v1.0.0) page, unzip it, and move `NotchForge.app` into `/Applications`. Because the bundle is ad-hoc signed, Gatekeeper may prompt on first launch; right-click the app and choose Open, or run `xattr -cr /Applications/NotchForge.app`.
+
+### Build from source
+
 ```bash
 git clone https://github.com/furkan11ceyhan-lang/NotchForge.git
 cd NotchForge
 
-# Birim testlerini çalıştır (Command Line Tools ile)
+# Run unit tests (using Command Line Tools)
 swift test --disable-sandbox -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 
-# Release .app paketini oluştur ve imzala
+# Build and ad-hoc sign build/NotchForge.app
 ./scripts/build_app.sh
 
-# Headless sağlık testi
+# Run the headless self-test
 build/NotchForge.app/Contents/MacOS/NotchForge --self-test
 
-# /Applications klasörüne kur ve başlat
+# Copy to /Applications and launch
 ./scripts/install_app.sh
 ```
 
-## İzinler (İsteğe Bağlı & Modül Bazlı)
-- **Erişilebilirlik**: Rectangle pencere kısayolları, `⌘Tab` pencere değiştirici, Dock hover önizleme, fare kaydırma kuralları ve metin kısaltmaları. *(Uygulama güncellendikten sonra Sistem Ayarları'nda NotchForge anahtarını bir kez kapatıp açmanız gerekebilir.)*
-- **Ekran Kaydı**: Ekran görüntüsü, OCR ve canlı pencere küçük resimleri.
-- **Kamera**: Dinamik Ada kamera aynası (sadece sekme açıkken çalışır).
-- **Mikrofon**: Mikrofon susturma durumu ve ses girişi kontrolü.
-- **Otomasyon (İsteğe Bağlı)**: Spotify / Apple Music ve tarayıcı medya sekmeleri / sekme önizleme.
+## Permissions
+
+Every permission is optional and tied to the features that actually use it:
+
+- Accessibility is needed for window tiling shortcuts, the `Command+Tab` switcher, Dock hover previews, mouse scroll rules, and text snippets. If you replace the app bundle after an update, macOS may keep the old toggle switched on while revoking trust; turn NotchForge off and back on in System Settings under Privacy & Security > Accessibility.
+- Screen Recording is used for screenshots, OCR, and live window thumbnails inside the switcher and Dock previews. Without it, window previews fall back to app icons instead of prompting you unexpectedly.
+- Camera is only touched while the Mirror tab inside the notch panel is open.
+- Microphone lets the app read and toggle input mute state.
+- Automation is used optionally to read track metadata and open tabs from Spotify, Apple Music, and supported browsers.
