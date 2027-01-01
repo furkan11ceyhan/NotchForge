@@ -9,6 +9,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController()
     private var statusTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
+    private let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -19,10 +20,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openSettings()
         }
 
+        let s = AppSettings.shared
+        Publishers.CombineLatest4(
+            s.$menuBarShowCPU,
+            s.$menuBarShowRAM,
+            s.$menuBarShowBattery,
+            s.$menuBarShowNetwork
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _, _ in
+            self?.updateStatusItemLayout()
+            self?.updateStatusButtonTitle()
+        }
+        .store(in: &cancellables)
+
+        s.$enabledModules
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateStatusItemLayout()
+                self?.updateStatusButtonTitle()
+            }
+            .store(in: &cancellables)
+
         // Update menu bar readout periodically when System Monitor is enabled.
         statusTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.updateStatusButtonTitle()
         }
+        updateStatusItemLayout()
         updateStatusButtonTitle()
     }
 
@@ -39,6 +64,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             icon?.isTemplate = true
             button.image = icon
             button.imagePosition = .imageLeading
+            button.alignment = .left
+            button.font = statusFont
             button.target = self
             button.action = #selector(togglePopover)
         }
@@ -63,13 +90,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    private func updateStatusItemLayout() {
+        guard let item = statusItem else { return }
+        guard AppSettings.shared.isModuleEnabled(.systemMonitor) else {
+            item.length = NSStatusItem.squareLength
+            return
+        }
+        let template = SystemMonitorModule.shared.menuBarMaxTemplate()
+        guard !template.isEmpty else {
+            item.length = NSStatusItem.squareLength
+            return
+        }
+        let attrs: [NSAttributedString.Key: Any] = [.font: statusFont]
+        let textWidth = (" " + template as NSString).size(withAttributes: attrs).width
+        item.length = ceil(textWidth) + 28
+    }
+
     private func updateStatusButtonTitle() {
         guard let button = statusItem?.button else { return }
         if AppSettings.shared.isModuleEnabled(.systemMonitor) {
             let text = SystemMonitorModule.shared.menuBarSummary()
-            button.title = text.isEmpty ? "" : " \(text)"
+            if text.isEmpty {
+                button.attributedTitle = NSAttributedString(string: "")
+            } else {
+                let attrs: [NSAttributedString.Key: Any] = [.font: statusFont]
+                button.attributedTitle = NSAttributedString(string: " \(text)", attributes: attrs)
+            }
         } else {
-            button.title = ""
+            button.attributedTitle = NSAttributedString(string: "")
         }
     }
 

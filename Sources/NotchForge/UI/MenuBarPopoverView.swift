@@ -649,10 +649,43 @@ public struct MenuBarPopoverView: View {
 
                 if !audio.appChannels.isEmpty {
                     rowDivider
-                    Text(settings.t("audio.mixer"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                    HStack {
+                        Text(settings.t("audio.mixer"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Spacer()
+                        Text("0% – 200%")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+
+                    if let tapError = audio.lastTapError {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(DarkTheme.orange)
+                                Text("\(settings.t("audio.tap_permission_error")) (\(tapError))")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.white.opacity(0.82))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Button(settings.t("audio.open_audio_privacy")) {
+                                audio.openAudioCapturePrivacySettings()
+                            }
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(DarkTheme.orange.opacity(0.22), in: Capsule())
+                            .foregroundStyle(DarkTheme.orange)
+                            .buttonStyle(.plain)
+                        }
+                        .padding(8)
+                        .background(DarkTheme.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
                     ForEach(audio.appChannels) { ch in
+                        let isBoosted = ch.volume > 1.01
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Circle()
@@ -661,42 +694,54 @@ public struct MenuBarPopoverView: View {
                                 Text(ch.name)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .lineLimit(1)
-                                if ch.supportsDirectControl {
-                                    Text("LIVE")
+                                if ch.isTapActive {
+                                    Text("TAP")
                                         .font(.system(size: 8.5, weight: .bold))
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
-                                        .background(DarkTheme.green.opacity(0.22), in: Capsule())
-                                        .foregroundStyle(DarkTheme.green)
+                                        .background(DarkTheme.activeIcon.opacity(0.22), in: Capsule())
+                                        .foregroundStyle(DarkTheme.activeIcon)
                                 }
                                 Spacer()
                                 if ch.supportsDirectControl {
-                                    Text("\(Int(ch.volume * 100))%")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.6))
+                                    Button {
+                                        audio.setAppVolume(bundleID: ch.id, volume: 1.0)
+                                    } label: {
+                                        Text("\(Int((ch.volume * 100).rounded()))%")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(ch.isMuted ? DarkTheme.pink : (isBoosted ? DarkTheme.orange : .white.opacity(0.65)))
+                                            .frame(width: 34, alignment: .trailing)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("100%")
                                     Button {
                                         audio.toggleAppMute(bundleID: ch.id)
                                     } label: {
                                         Image(systemName: ch.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                                             .font(.system(size: 11))
-                                            .foregroundStyle(ch.isMuted ? DarkTheme.pink : .white.opacity(0.6))
+                                            .foregroundStyle(ch.isMuted ? DarkTheme.pink : .white.opacity(0.65))
                                     }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    Button(settings.t("audio.focus_app")) {
-                                        audio.focusApp(bundleID: ch.id)
-                                    }
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(DarkTheme.cardElevated, in: Capsule())
-                                    .foregroundStyle(.white.opacity(0.8))
                                     .buttonStyle(.plain)
                                 }
+                                Button {
+                                    audio.focusApp(bundleID: ch.id)
+                                } label: {
+                                    Image(systemName: "arrow.up.forward.app")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.white.opacity(0.5))
+                                }
+                                .buttonStyle(.plain)
+                                .help(settings.t("audio.focus_app"))
                             }
                             if ch.supportsDirectControl {
-                                Slider(value: Binding(get: { ch.volume }, set: { audio.setAppVolume(bundleID: ch.id, volume: $0) }), in: 0...1.0)
-                                    .tint(DarkTheme.activeIcon)
+                                Slider(
+                                    value: Binding(
+                                        get: { ch.volume },
+                                        set: { audio.setAppVolume(bundleID: ch.id, volume: $0) }
+                                    ),
+                                    in: 0...2.0
+                                )
+                                .tint(ch.isMuted ? DarkTheme.pink : (isBoosted ? DarkTheme.orange : DarkTheme.activeIcon))
                             }
                         }
                         .padding(.vertical, 2)

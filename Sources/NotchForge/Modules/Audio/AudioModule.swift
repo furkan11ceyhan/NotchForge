@@ -17,10 +17,11 @@ public struct AppAudioChannel: Identifiable, Equatable {
     public let id: String // bundle identifier
     public let name: String
     public let pid: pid_t
-    public var volume: Double // 0.0 ... 1.0
+    public var volume: Double // 0.0 ... 2.0
     public var isMuted: Bool
     public let supportsDirectControl: Bool
     public let isPlayingAudio: Bool
+    public let isTapActive: Bool
 }
 
 public final class AudioModule: ObservableObject, ToolkitModule {
@@ -36,7 +37,11 @@ public final class AudioModule: ObservableObject, ToolkitModule {
     @Published public var masterVolume: Double = 0.5
     @Published public private(set) var isMicMuted: Bool = false
     @Published public var appChannels: [AppAudioChannel] = []
+    @Published public private(set) var lastTapError: String? = nil
 
+    private var desiredVolumes: [String: Double] = [:]
+    private var desiredMutes: [String: Bool] = [:]
+    private var lastKnownOutputID: AudioDeviceID = 0
     private var workspaceObserver: NSObjectProtocol?
     private var refreshTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
@@ -62,6 +67,9 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             workspaceObserver = nil
         }
+        if #available(macOS 14.2, *) {
+            ProcessAudioTapController.shared.destroyAll()
+        }
         cancellables.removeAll()
     }
 
@@ -71,6 +79,60 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         let inID = Self.getDefaultDevice(isInput: true)
         let vol = Double(Self.getOutputVolume(deviceID: outID))
         let muted = Self.getInputMuted(deviceID: inID)
+
+        if #available(macOS 14.2, *) {
+            if lastKnownOutputID != 0 && lastKnownOutputID != outID {
+                ProcessAudioTapController.shared.handleDefaultOutputChanged(newDeviceID: outID)
+            }
+            lastKnownOutputID = outID
+
+            let runningApps = NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && $0.bundleIdentifier != nil
+            }
+            let runningByBundle = Dictionary(
+                runningApps.compactMap { app in
+                    app.bundleIdentifier.map { ($0, app.processIdentifier) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let runningBundleIDs = Set(runningByBundle.keys)
+            for activeID in ProcessAudioTapController.shared.activeBundleIDs() where !runningBundleIDs.contains(activeID) {
+                ProcessAudioTapController.shared.destroyTap(bundleID: activeID)
+            }
+
+            // Re-sync taps for running apps with non-default desired gain or mute
+            var syncError: String? = nil
+            var syncedAny = false
+            for (bundleID, pid) in runningByBundle {
+                let targetVol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? 1.0)
+                let targetMute = desiredMutes[bundleID] ?? false
+                let isAppleScriptApp = bundleID == "com.apple.Music" || bundleID == "com.spotify.client"
+                let needsTap = isAppleScriptApp
+                    ? (!targetMute && targetVol > 1.0)
+                    : AudioGainMath.needsProcessTap(volume: targetVol, isMuted: targetMute)
+                if needsTap {
+                    let res = ProcessAudioTapController.shared.setVolume(
+                        bundleID: bundleID,
+                        appPID: pid,
+                        volume: targetVol,
+                        isMuted: targetMute,
+                        outputDeviceID: outID
+                    )
+                    syncedAny = true
+                    if let err = res.error {
+                        syncError = err
+                    }
+                }
+            }
+            if syncedAny {
+                DispatchQueue.main.async {
+                    self.lastTapError = syncError
+                }
+            }
+        } else {
+            lastKnownOutputID = outID
+        }
+
         let channels = buildAppChannels()
 
         DispatchQueue.main.async {
@@ -140,20 +202,58 @@ public final class AudioModule: ObservableObject, ToolkitModule {
     }
 
     public func setAppVolume(bundleID: String, volume: Double) {
-        let clamped = max(0, min(1.0, volume))
+        let clamped = AudioGainMath.clampVolume(volume)
+        let nextMute = clamped > 0.01 ? false : (desiredMutes[bundleID] ?? false)
+        desiredVolumes[bundleID] = clamped
+        desiredMutes[bundleID] = nextMute
+
+        var pid: pid_t = 0
         if let idx = appChannels.firstIndex(where: { $0.id == bundleID }) {
-            appChannels[idx].volume = clamped
-            if clamped > 0.01 { appChannels[idx].isMuted = false }
+            pid = appChannels[idx].pid
+            let ch = appChannels[idx]
+            appChannels[idx] = AppAudioChannel(
+                id: ch.id,
+                name: ch.name,
+                pid: ch.pid,
+                volume: clamped,
+                isMuted: nextMute,
+                supportsDirectControl: ch.supportsDirectControl,
+                isPlayingAudio: ch.isPlayingAudio,
+                isTapActive: ch.isTapActive
+            )
+        } else if let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) {
+            pid = running.processIdentifier
         }
-        applyAppVolume(bundleID: bundleID, percent: Int(clamped * 100))
+
+        applyAppAudioControl(bundleID: bundleID, pid: pid, volume: clamped, isMuted: nextMute)
     }
 
     public func toggleAppMute(bundleID: String) {
         guard let idx = appChannels.firstIndex(where: { $0.id == bundleID }) else { return }
-        let nextMute = !appChannels[idx].isMuted
-        appChannels[idx].isMuted = nextMute
-        let target = nextMute ? 0 : Int(min(100, appChannels[idx].volume * 100))
-        applyAppVolume(bundleID: bundleID, percent: target)
+        let ch = appChannels[idx]
+        let nextMute = !ch.isMuted
+        let vol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? ch.volume)
+        desiredMutes[bundleID] = nextMute
+        desiredVolumes[bundleID] = vol
+
+        appChannels[idx] = AppAudioChannel(
+            id: ch.id,
+            name: ch.name,
+            pid: ch.pid,
+            volume: vol,
+            isMuted: nextMute,
+            supportsDirectControl: ch.supportsDirectControl,
+            isPlayingAudio: ch.isPlayingAudio,
+            isTapActive: ch.isTapActive
+        )
+
+        applyAppAudioControl(bundleID: bundleID, pid: ch.pid, volume: vol, isMuted: nextMute)
+    }
+
+    public func openAudioCapturePrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     public func focusApp(bundleID: String) {
@@ -162,12 +262,78 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         app.activate(options: [.activateAllWindows])
     }
 
-    private func applyAppVolume(bundleID: String, percent: Int) {
+    private func applyAppAudioControl(bundleID: String, pid: pid_t, volume: Double, isMuted: Bool) {
+        let clamped = AudioGainMath.clampVolume(volume)
+        let isAppleScriptApp = bundleID == "com.apple.Music" || bundleID == "com.spotify.client"
+
+        if isAppleScriptApp {
+            if !isMuted && clamped > 1.0 {
+                applyAppleScriptVolume(bundleID: bundleID, percent: 100)
+                if #available(macOS 14.2, *) {
+                    let res = ProcessAudioTapController.shared.setVolume(
+                        bundleID: bundleID,
+                        appPID: pid,
+                        volume: clamped,
+                        isMuted: false,
+                        outputDeviceID: defaultOutputID
+                    )
+                    updateTapStatus(bundleID: bundleID, active: res.active, error: res.error)
+                }
+            } else {
+                if #available(macOS 14.2, *) {
+                    ProcessAudioTapController.shared.destroyTap(bundleID: bundleID)
+                    updateTapStatus(bundleID: bundleID, active: false, error: nil)
+                }
+                let targetPercent = isMuted ? 0 : Int((clamped * 100).rounded())
+                applyAppleScriptVolume(bundleID: bundleID, percent: targetPercent)
+            }
+            return
+        }
+
+        if #available(macOS 14.2, *) {
+            let res = ProcessAudioTapController.shared.setVolume(
+                bundleID: bundleID,
+                appPID: pid,
+                volume: clamped,
+                isMuted: isMuted,
+                outputDeviceID: defaultOutputID
+            )
+            updateTapStatus(bundleID: bundleID, active: res.active, error: res.error)
+        }
+    }
+
+    private func updateTapStatus(bundleID: String, active: Bool, error: String?) {
+        DispatchQueue.main.async {
+            if let error = error {
+                self.lastTapError = error
+            } else if active || !AudioGainMath.needsProcessTap(volume: self.desiredVolumes[bundleID] ?? 1.0, isMuted: self.desiredMutes[bundleID] ?? false) {
+                self.lastTapError = nil
+            }
+            if let idx = self.appChannels.firstIndex(where: { $0.id == bundleID }) {
+                let ch = self.appChannels[idx]
+                if ch.isTapActive != active {
+                    self.appChannels[idx] = AppAudioChannel(
+                        id: ch.id,
+                        name: ch.name,
+                        pid: ch.pid,
+                        volume: ch.volume,
+                        isMuted: ch.isMuted,
+                        supportsDirectControl: ch.supportsDirectControl,
+                        isPlayingAudio: ch.isPlayingAudio,
+                        isTapActive: active
+                    )
+                }
+            }
+        }
+    }
+
+    private func applyAppleScriptVolume(bundleID: String, percent: Int) {
+        let clampedPercent = max(0, min(100, percent))
         let script: String?
         if bundleID == "com.apple.Music" {
-            script = "tell application \"Music\" to set sound volume to \(percent)"
+            script = "tell application \"Music\" to set sound volume to \(clampedPercent)"
         } else if bundleID == "com.spotify.client" {
-            script = "tell application \"Spotify\" to set sound volume to \(percent)"
+            script = "tell application \"Spotify\" to set sound volume to \(clampedPercent)"
         } else {
             script = nil
         }
@@ -182,16 +348,24 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         let knownDirect: Set<String> = ["com.apple.Music", "com.spotify.client"]
         let commonAudioApps: Set<String> = [
             "com.apple.Music", "com.spotify.client", "com.apple.Safari",
-            "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
+            "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac",
+            "company.thebrowser.Browser", "org.mozilla.firefox",
+            "org.videolan.vlc", "com.colliderli.iina",
             "com.microsoft.VSCode", "com.hnc.Discord", "us.zoom.xos", "com.microsoft.teams2"
         ]
 
         var activePIDs = Set<pid_t>()
         var activeBundles = Set<String>()
+        var activeTapIDs = Set<String>()
+        let hasProcessTap: Bool
         if #available(macOS 14.2, *) {
+            hasProcessTap = true
             let info = Self.readActiveAudioProcesses()
             activePIDs = info.pids
             activeBundles = info.bundleIDs
+            activeTapIDs = ProcessAudioTapController.shared.activeBundleIDs()
+        } else {
+            hasProcessTap = false
         }
 
         let existing = Dictionary(uniqueKeysWithValues: appChannels.map { ($0.id, $0) })
@@ -206,29 +380,34 @@ public final class AudioModule: ObservableObject, ToolkitModule {
 
             let lower = bundleID.lowercased()
             let isPlaying = activePIDs.contains(app.processIdentifier) ||
-                activeBundles.contains(where: { $0.hasPrefix(lower) })
+                activeBundles.contains(where: { $0 == lower || $0.hasPrefix(lower + ".") }) ||
+                (lower == "com.apple.safari" && activeBundles.contains(where: { $0.hasPrefix("com.apple.webkit") }))
             let isKnown = commonAudioApps.contains(bundleID)
-            guard isPlaying || isKnown else { continue }
+            let isTapped = activeTapIDs.contains(bundleID)
+            guard isPlaying || isKnown || isTapped else { continue }
 
             seen.insert(bundleID)
             let prev = existing[bundleID]
-            let isDirect = knownDirect.contains(bundleID)
-            let initialVol = prev?.volume ?? 1.0
+            let isDirect = hasProcessTap || knownDirect.contains(bundleID)
+            let initialVol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? prev?.volume ?? 1.0)
+            let initialMute = desiredMutes[bundleID] ?? prev?.isMuted ?? false
             result.append(
                 AppAudioChannel(
                     id: bundleID,
                     name: app.localizedName ?? bundleID,
                     pid: app.processIdentifier,
-                    volume: min(1.0, initialVol),
-                    isMuted: prev?.isMuted ?? false,
+                    volume: initialVol,
+                    isMuted: initialMute,
                     supportsDirectControl: isDirect,
-                    isPlayingAudio: isPlaying
+                    isPlayingAudio: isPlaying,
+                    isTapActive: isTapped
                 )
             )
         }
 
         return result.sorted {
             if $0.isPlayingAudio != $1.isPlayingAudio { return $0.isPlayingAudio }
+            if $0.isTapActive != $1.isTapActive { return $0.isTapActive }
             if $0.supportsDirectControl != $1.supportsDirectControl {
                 return $0.supportsDirectControl
             }

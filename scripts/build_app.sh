@@ -65,6 +65,8 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <string>NotchForge uses the camera solely for the quick mirror tab inside the Dynamic Island while that tab is open.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>NotchForge reads and controls microphone mute state.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>NotchForge uses per-app audio capture to provide independent volume and mute controls in the audio mixer.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>NotchForge reads Now Playing track metadata and controls volume for Spotify and Apple Music when enabled.</string>
 </dict>

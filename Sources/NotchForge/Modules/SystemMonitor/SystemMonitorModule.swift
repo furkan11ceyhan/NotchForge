@@ -520,17 +520,44 @@ public final class SystemMonitorModule: ObservableObject, ToolkitModule {
         let s = AppSettings.shared
         var parts: [String] = []
         if s.menuBarShowCPU {
-            parts.append("C \(Int(snapshot.cpuUsagePercent))%")
+            parts.append(String(format: "C %2d%%", max(0, min(100, Int(snapshot.cpuUsagePercent)))))
         }
         if s.menuBarShowRAM {
-            parts.append("R \(Int(snapshot.memoryUsedPercent))%")
+            parts.append(String(format: "R %2d%%", max(0, min(100, Int(snapshot.memoryUsedPercent)))))
         }
         if s.menuBarShowBattery && snapshot.hasBattery {
-            parts.append("\(snapshot.batteryPercent)%")
+            parts.append(String(format: "%3d%%", max(0, min(100, snapshot.batteryPercent))))
         }
         if s.menuBarShowNetwork {
-            parts.append("↓\(snapshot.formattedDownSpeed)")
+            parts.append("↓\(Self.formatCompactRate(snapshot.networkDownBytesPerSec))")
         }
         return parts.joined(separator: " ")
+    }
+
+    public func menuBarMaxTemplate() -> String {
+        let s = AppSettings.shared
+        var parts: [String] = []
+        if s.menuBarShowCPU {
+            parts.append("C 100%")
+        }
+        if s.menuBarShowRAM {
+            parts.append("R 100%")
+        }
+        if s.menuBarShowBattery && snapshot.hasBattery {
+            parts.append("100%")
+        }
+        if s.menuBarShowNetwork {
+            parts.append("↓999.9 KB/s")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private static func formatCompactRate(_ bps: Double) -> String {
+        let kb = bps / 1024.0
+        if kb < 1000.0 {
+            return String(format: "%5.1f KB/s", max(0, kb))
+        }
+        let mb = kb / 1024.0
+        return String(format: "%5.1f MB/s", max(0, mb))
     }
 }

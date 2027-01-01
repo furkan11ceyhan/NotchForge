@@ -378,6 +378,42 @@ struct NotchForgeCoreTests {
         #expect(BatteryTelemetryMath.formatRemainingTime(minutes: 42) == "42m")
     }
 
+    // MARK: - AudioGainMath
+    @Test("AudioGainMath clamps volume, computes effective gain, and determines tap need")
+    func audioGainMathBasics() {
+        #expect(AudioGainMath.clampVolume(-0.5) == 0.0)
+        #expect(AudioGainMath.clampVolume(0.75) == 0.75)
+        #expect(AudioGainMath.clampVolume(2.5) == 2.0)
+
+        #expect(AudioGainMath.effectiveGain(volume: 0.8, isMuted: true) == 0.0)
+        #expect(AudioGainMath.effectiveGain(volume: 0.0, isMuted: false) == 0.0)
+        #expect(abs(AudioGainMath.effectiveGain(volume: 1.4, isMuted: false) - 1.4) < 0.001)
+
+        #expect(!AudioGainMath.needsProcessTap(volume: 1.0, isMuted: false))
+        #expect(AudioGainMath.needsProcessTap(volume: 0.5, isMuted: false))
+        #expect(AudioGainMath.needsProcessTap(volume: 1.5, isMuted: false))
+        #expect(AudioGainMath.needsProcessTap(volume: 1.0, isMuted: true))
+    }
+
+    @Test("AudioGainMath applies gain with soft limiting above 100%")
+    func audioGainMathSoftLimiter() {
+        #expect(AudioGainMath.applyGain(0.5, gain: 0.0) == 0.0)
+        #expect(abs(AudioGainMath.applyGain(0.5, gain: 0.5) - 0.25) < 0.0001)
+        let boosted = AudioGainMath.applyGain(0.9, gain: 2.0)
+        #expect(boosted > 0.9 && boosted <= 1.0)
+        let boostedNeg = AudioGainMath.applyGain(-0.9, gain: 2.0)
+        #expect(boostedNeg < -0.9 && boostedNeg >= -1.0)
+    }
+
+    @Test("AudioGainMath matches exact PID, helper bundle prefixes, and Safari WebKit")
+    func audioGainMathProcessMatching() {
+        #expect(AudioGainMath.processMatchesApp(processBundleID: "com.other", processPID: 123, appBundleID: "com.app", appPID: 123))
+        #expect(AudioGainMath.processMatchesApp(processBundleID: "com.google.Chrome.helper.renderer", processPID: 456, appBundleID: "com.google.Chrome", appPID: 100))
+        #expect(AudioGainMath.processMatchesApp(processBundleID: "com.apple.WebKit.GPU", processPID: 789, appBundleID: "com.apple.Safari", appPID: 200))
+        #expect(!AudioGainMath.processMatchesApp(processBundleID: "com.google.ChromeBeta", processPID: 456, appBundleID: "com.google.Chrome", appPID: 100))
+        #expect(!AudioGainMath.processMatchesApp(processBundleID: "com.spotify.client", processPID: 999, appBundleID: "com.google.Chrome", appPID: 100))
+    }
+
     // MARK: - ModuleCatalog & L10n
     @Test("ModuleCatalog has all 8 modules and valid presets")
     func modulePresetsAndCatalog() {
