@@ -414,6 +414,60 @@ struct NotchForgeCoreTests {
         #expect(!AudioGainMath.processMatchesApp(processBundleID: "com.spotify.client", processPID: 999, appBundleID: "com.google.Chrome", appPID: 100))
     }
 
+    @Test("AudioGainMath resolves tap buffer index and detects silent permission blocks")
+    func audioGainMathTapDiagnostics() {
+        #expect(AudioGainMath.tapInputBufferIndex(inputBufferCount: 0) == nil)
+        #expect(AudioGainMath.tapInputBufferIndex(inputBufferCount: 1) == 0)
+        #expect(AudioGainMath.tapInputBufferIndex(inputBufferCount: 2) == 1)
+
+        #expect(!AudioGainMath.isLikelySilentPermissionBlock(isAppPlaying: false, callbackCount: 100, maxPeakSample: 0.0))
+        #expect(!AudioGainMath.isLikelySilentPermissionBlock(isAppPlaying: true, callbackCount: 10, maxPeakSample: 0.0))
+        #expect(!AudioGainMath.isLikelySilentPermissionBlock(isAppPlaying: true, callbackCount: 60, maxPeakSample: 0.2))
+        #expect(AudioGainMath.isLikelySilentPermissionBlock(isAppPlaying: true, callbackCount: 40, maxPeakSample: 0.0))
+    }
+
+    @Test("AudioGainMath resolves tap buffer index by channel count and owning regular app PID")
+    func audioGainMathTapIndexAndOwnerPID() {
+        #expect(AudioGainMath.tapBufferIndex(bufferChannelCounts: [1, 2], tapChannels: 2) == 1)
+        #expect(AudioGainMath.tapBufferIndex(bufferChannelCounts: [2], tapChannels: 2) == 0)
+        #expect(AudioGainMath.tapBufferIndex(bufferChannelCounts: [1, 1], tapChannels: 2) == nil)
+        #expect(AudioGainMath.tapBufferIndex(bufferChannelCounts: [2, 2, 1], tapChannels: 2) == 1)
+
+        // Direct regular app
+        #expect(AudioGainMath.resolveRegularAppOwnerPID(
+            pid: 100,
+            responsiblePID: 100,
+            isRegularApp: { $0 == 100 },
+            parentPID: { _ in 1 }
+        ) == 100)
+
+        // Helper attributed via responsiblePID
+        #expect(AudioGainMath.resolveRegularAppOwnerPID(
+            pid: 200,
+            responsiblePID: 150,
+            isRegularApp: { $0 == 150 },
+            parentPID: { _ in 1 }
+        ) == 150)
+
+        // Helper attributed via parent chain
+        let parents: [pid_t: pid_t] = [300: 250, 250: 120, 120: 1]
+        #expect(AudioGainMath.resolveRegularAppOwnerPID(
+            pid: 300,
+            responsiblePID: 300,
+            isRegularApp: { $0 == 120 },
+            parentPID: { parents[$0] ?? 0 }
+        ) == 120)
+
+        // Cycle guard and unowned daemon
+        let cycle: [pid_t: pid_t] = [400: 401, 401: 400]
+        #expect(AudioGainMath.resolveRegularAppOwnerPID(
+            pid: 400,
+            responsiblePID: 400,
+            isRegularApp: { _ in false },
+            parentPID: { cycle[$0] ?? 0 }
+        ) == nil)
+    }
+
     // MARK: - TimerSoundSynthesizer
     @Test("TimerSoundSynthesizer clamps settings and produces valid WAV for synthesized presets")
     func timerSoundSynthesizerProducesValidWAV() {

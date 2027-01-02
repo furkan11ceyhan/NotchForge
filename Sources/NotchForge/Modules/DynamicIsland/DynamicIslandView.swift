@@ -20,7 +20,7 @@ public struct DynamicIslandView: View {
             return geom.notchWidth
         case .compact:
             if state.activeHUD != nil {
-                return max(geom.notchWidth + 190, 360)
+                return max(geom.notchWidth + 160, 348)
             }
             return geom.notchWidth + 116
         case .expanded:
@@ -33,6 +33,9 @@ public struct DynamicIslandView: View {
         case .idle:
             return geom.notchHeight
         case .compact:
+            if state.activeHUD != nil {
+                return geom.hasPhysicalNotch ? (geom.notchHeight + 52) : 54
+            }
             return geom.notchHeight + 6
         case .expanded:
             return 222
@@ -45,6 +48,9 @@ public struct DynamicIslandView: View {
             case .idle:
                 return NotchShape(topCornerRadius: 8, bottomCornerRadius: 12)
             case .compact:
+                if state.activeHUD != nil {
+                    return NotchShape(topCornerRadius: 12, bottomCornerRadius: 20)
+                }
                 return NotchShape(topCornerRadius: 10, bottomCornerRadius: 15)
             case .expanded:
                 return NotchShape(topCornerRadius: 14, bottomCornerRadius: 24)
@@ -141,36 +147,55 @@ public struct DynamicIslandView: View {
     @ViewBuilder
     private var compactContent: some View {
         if let hud = state.activeHUD {
-            HStack(spacing: 10) {
-                Image(systemName: hud.symbolName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(hud.accentColor)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(hud.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if let sub = hud.subtitle {
-                        Text(sub)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
-                    }
+            VStack(spacing: 0) {
+                if geom.hasPhysicalNotch {
+                    // Keep notification content completely below the physical camera housing
+                    Color.clear.frame(height: geom.notchHeight + 2)
                 }
-                Spacer(minLength: 8)
-                if let level = hud.level {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.18))
-                            Capsule()
-                                .fill(hud.accentColor)
-                                .frame(width: max(3, geo.size.width * max(0, min(1, level))))
+                HStack(spacing: 10) {
+                    Image(systemName: hud.symbolName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(hud.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(hud.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if let sub = hud.subtitle {
+                            Text(sub)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
                         }
                     }
-                    .frame(width: 60, height: 4.5)
+                    Spacer(minLength: 8)
+                    if let level = hud.level {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.18))
+                                Capsule()
+                                    .fill(hud.accentColor)
+                                    .frame(width: max(3, geo.size.width * max(0, min(1, level))))
+                            }
+                        }
+                        .frame(width: 64, height: 5)
+                    } else if state.isTimerRinging {
+                        Button {
+                            state.stopTimerAlarm()
+                        } label: {
+                            Image(systemName: "bell.slash.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(Color.orange, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 18)
         } else {
             // Left & right Live Activity wings flanking the notch
             HStack {

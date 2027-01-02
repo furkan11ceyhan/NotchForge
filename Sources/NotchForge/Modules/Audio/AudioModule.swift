@@ -22,6 +22,7 @@ public struct AppAudioChannel: Identifiable, Equatable {
     public let supportsDirectControl: Bool
     public let isPlayingAudio: Bool
     public let isTapActive: Bool
+    public let isPermissionBlocked: Bool
 }
 
 public final class AudioModule: ObservableObject, ToolkitModule {
@@ -39,28 +40,114 @@ public final class AudioModule: ObservableObject, ToolkitModule {
     @Published public var appChannels: [AppAudioChannel] = []
     @Published public private(set) var lastTapError: String? = nil
 
+    private let stateLock = NSLock()
     private var desiredVolumes: [String: Double] = [:]
     private var desiredMutes: [String: Bool] = [:]
     private var lastKnownOutputID: AudioDeviceID = 0
     private var workspaceObserver: NSObjectProtocol?
     private var refreshTimer: Timer?
+    private var halRefreshWorkItem: DispatchWorkItem?
+    private var halListenersInstalled: Bool = false
+    private let halQueue = DispatchQueue(label: "com.notchforge.audio.hal", qos: .userInitiated)
     private var cancellables = Set<AnyCancellable>()
 
     private init() {}
 
+    private static let halPropertyListener: AudioObjectPropertyListenerProc = { _, _, _, clientData in
+        guard let clientData = clientData else { return noErr }
+        let module = Unmanaged<AudioModule>.fromOpaque(clientData).takeUnretainedValue()
+        module.scheduleHALRefresh()
+        return noErr
+    }
+
+    private func installHALListeners() {
+        guard !halListenersInstalled else { return }
+        halListenersInstalled = true
+        let client = Unmanaged.passUnretained(self).toOpaque()
+        var selectors: [AudioObjectPropertySelector] = [
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioHardwarePropertyDefaultInputDevice,
+            kAudioHardwarePropertyDevices
+        ]
+        if #available(macOS 14.2, *) {
+            selectors.append(kAudioHardwarePropertyProcessObjectList)
+        }
+        for sel in selectors {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: sel,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListener(
+                AudioObjectID(kAudioObjectSystemObject),
+                &addr,
+                Self.halPropertyListener,
+                client
+            )
+        }
+    }
+
+    private func removeHALListeners() {
+        guard halListenersInstalled else { return }
+        halListenersInstalled = false
+        let client = Unmanaged.passUnretained(self).toOpaque()
+        var selectors: [AudioObjectPropertySelector] = [
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioHardwarePropertyDefaultInputDevice,
+            kAudioHardwarePropertyDevices
+        ]
+        if #available(macOS 14.2, *) {
+            selectors.append(kAudioHardwarePropertyProcessObjectList)
+        }
+        for sel in selectors {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: sel,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListener(
+                AudioObjectID(kAudioObjectSystemObject),
+                &addr,
+                Self.halPropertyListener,
+                client
+            )
+        }
+    }
+
+    private func scheduleHALRefresh() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isRunning else { return }
+            self.halRefreshWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, self.isRunning else { return }
+                self.halQueue.async { [weak self] in
+                    self?.refreshAll()
+                }
+            }
+            self.halRefreshWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+        }
+    }
+
     public func start() {
         guard !isRunning else { return }
         isRunning = true
+        installHALListeners()
         refreshAll()
         startAppleMusicBlocker()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
-            self?.refreshAll()
+            self?.halQueue.async {
+                self?.refreshAll()
+            }
         }
     }
 
     public func stop() {
         guard isRunning else { return }
         isRunning = false
+        halRefreshWorkItem?.cancel()
+        halRefreshWorkItem = nil
+        removeHALListeners()
         refreshTimer?.invalidate()
         refreshTimer = nil
         if let obs = workspaceObserver {
@@ -101,11 +188,16 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             }
 
             // Re-sync taps for running apps with non-default desired gain or mute
+            stateLock.lock()
+            let volumesSnapshot = desiredVolumes
+            let mutesSnapshot = desiredMutes
+            stateLock.unlock()
+
             var syncError: String? = nil
             var syncedAny = false
             for (bundleID, pid) in runningByBundle {
-                let targetVol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? 1.0)
-                let targetMute = desiredMutes[bundleID] ?? false
+                let targetVol = AudioGainMath.clampVolume(volumesSnapshot[bundleID] ?? 1.0)
+                let targetMute = mutesSnapshot[bundleID] ?? false
                 let isAppleScriptApp = bundleID == "com.apple.Music" || bundleID == "com.spotify.client"
                 let needsTap = isAppleScriptApp
                     ? (!targetMute && targetVol > 1.0)
@@ -116,7 +208,8 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                         appPID: pid,
                         volume: targetVol,
                         isMuted: targetMute,
-                        outputDeviceID: outID
+                        outputDeviceID: outID,
+                        syncProcesses: true
                     )
                     syncedAny = true
                     if let err = res.error {
@@ -126,7 +219,9 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             }
             if syncedAny {
                 DispatchQueue.main.async {
-                    self.lastTapError = syncError
+                    if let syncError = syncError {
+                        self.lastTapError = syncError
+                    }
                 }
             }
         } else {
@@ -142,7 +237,45 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             self.defaultInputID = inID
             self.masterVolume = vol
             self.isMicMuted = muted
-            self.appChannels = channels
+
+            // Re-apply latest desired slider state on main thread so an in-flight refresh never snaps sliders back
+            self.stateLock.lock()
+            let latestVols = self.desiredVolumes
+            let latestMutes = self.desiredMutes
+            self.stateLock.unlock()
+
+            let mergedChannels = channels.map { ch -> AppAudioChannel in
+                let v = latestVols[ch.id].map(AudioGainMath.clampVolume) ?? ch.volume
+                let m = latestMutes[ch.id] ?? ch.isMuted
+                return AppAudioChannel(
+                    id: ch.id,
+                    name: ch.name,
+                    pid: ch.pid,
+                    volume: v,
+                    isMuted: m,
+                    supportsDirectControl: ch.supportsDirectControl,
+                    isPlayingAudio: ch.isPlayingAudio,
+                    isTapActive: ch.isTapActive,
+                    isPermissionBlocked: ch.isPermissionBlocked
+                )
+            }
+            self.appChannels = mergedChannels
+
+            if #available(macOS 14.2, *) {
+                let anyBlocked = mergedChannels.contains { $0.isPermissionBlocked }
+                let anyHealthy = mergedChannels.contains { ch in
+                    guard ch.isTapActive && ch.isPlayingAudio else { return false }
+                    let diag = ProcessAudioTapController.shared.diagnostics(for: ch.id, isAppPlaying: ch.isPlayingAudio)
+                    return diag.maxPeakSample >= 1e-6
+                }
+                if anyBlocked {
+                    self.lastTapError = AppSettings.shared.t("audio.tap_silent_permission_error")
+                } else if anyHealthy || !mergedChannels.contains(where: { $0.isTapActive }) {
+                    if self.lastTapError == AppSettings.shared.t("audio.tap_silent_permission_error") {
+                        self.lastTapError = nil
+                    }
+                }
+            }
         }
     }
 
@@ -203,9 +336,11 @@ public final class AudioModule: ObservableObject, ToolkitModule {
 
     public func setAppVolume(bundleID: String, volume: Double) {
         let clamped = AudioGainMath.clampVolume(volume)
+        stateLock.lock()
         let nextMute = clamped > 0.01 ? false : (desiredMutes[bundleID] ?? false)
         desiredVolumes[bundleID] = clamped
         desiredMutes[bundleID] = nextMute
+        stateLock.unlock()
 
         var pid: pid_t = 0
         if let idx = appChannels.firstIndex(where: { $0.id == bundleID }) {
@@ -219,7 +354,8 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                 isMuted: nextMute,
                 supportsDirectControl: ch.supportsDirectControl,
                 isPlayingAudio: ch.isPlayingAudio,
-                isTapActive: ch.isTapActive
+                isTapActive: ch.isTapActive,
+                isPermissionBlocked: ch.isPermissionBlocked
             )
         } else if let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) {
             pid = running.processIdentifier
@@ -232,9 +368,11 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         guard let idx = appChannels.firstIndex(where: { $0.id == bundleID }) else { return }
         let ch = appChannels[idx]
         let nextMute = !ch.isMuted
+        stateLock.lock()
         let vol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? ch.volume)
         desiredMutes[bundleID] = nextMute
         desiredVolumes[bundleID] = vol
+        stateLock.unlock()
 
         appChannels[idx] = AppAudioChannel(
             id: ch.id,
@@ -244,15 +382,43 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             isMuted: nextMute,
             supportsDirectControl: ch.supportsDirectControl,
             isPlayingAudio: ch.isPlayingAudio,
-            isTapActive: ch.isTapActive
+            isTapActive: ch.isTapActive,
+            isPermissionBlocked: ch.isPermissionBlocked
         )
 
         applyAppAudioControl(bundleID: bundleID, pid: ch.pid, volume: vol, isMuted: nextMute)
     }
 
     public func openAudioCapturePrivacySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture") {
+        let primary = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
+        let fallback = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        if let url = primary, NSWorkspace.shared.open(url) {
+            return
+        }
+        if let url = fallback {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    public func requestAudioCapturePermission() {
+        resetAndRequestAudioCapturePermission()
+    }
+
+    public func resetAndRequestAudioCapturePermission() {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.notchforge.app"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            proc.arguments = ["reset", "AudioCapture", bundleID]
+            try? proc.run()
+            proc.waitUntilExit()
+
+            if #available(macOS 14.2, *) {
+                ProcessAudioTapController.shared.requestSystemAudioPermissionProbe()
+            }
+            DispatchQueue.main.async {
+                self.openAudioCapturePrivacySettings()
+            }
         }
     }
 
@@ -264,6 +430,7 @@ public final class AudioModule: ObservableObject, ToolkitModule {
 
     private func applyAppAudioControl(bundleID: String, pid: pid_t, volume: Double, isMuted: Bool) {
         let clamped = AudioGainMath.clampVolume(volume)
+        let outID = defaultOutputID != 0 ? defaultOutputID : Self.getDefaultDevice(isInput: false)
         let isAppleScriptApp = bundleID == "com.apple.Music" || bundleID == "com.spotify.client"
 
         if isAppleScriptApp {
@@ -275,9 +442,13 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                         appPID: pid,
                         volume: clamped,
                         isMuted: false,
-                        outputDeviceID: defaultOutputID
+                        outputDeviceID: outID,
+                        syncProcesses: false
                     )
                     updateTapStatus(bundleID: bundleID, active: res.active, error: res.error)
+                    if res.active {
+                        scheduleTapSignalHealthCheck(bundleID: bundleID)
+                    }
                 }
             } else {
                 if #available(macOS 14.2, *) {
@@ -296,9 +467,53 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                 appPID: pid,
                 volume: clamped,
                 isMuted: isMuted,
-                outputDeviceID: defaultOutputID
+                outputDeviceID: outID,
+                syncProcesses: false
             )
             updateTapStatus(bundleID: bundleID, active: res.active, error: res.error)
+            if res.active {
+                scheduleTapSignalHealthCheck(bundleID: bundleID)
+            }
+        }
+    }
+
+    private func scheduleTapSignalHealthCheck(bundleID: String) {
+        guard #available(macOS 14.2, *) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self = self,
+                  let idx = self.appChannels.firstIndex(where: { $0.id == bundleID })
+            else { return }
+            let ch = self.appChannels[idx]
+            let diag = ProcessAudioTapController.shared.diagnostics(for: bundleID, isAppPlaying: ch.isPlayingAudio)
+            if diag.suspectedPermissionDenied {
+                self.lastTapError = AppSettings.shared.t("audio.tap_silent_permission_error")
+                self.appChannels[idx] = AppAudioChannel(
+                    id: ch.id,
+                    name: ch.name,
+                    pid: ch.pid,
+                    volume: ch.volume,
+                    isMuted: ch.isMuted,
+                    supportsDirectControl: ch.supportsDirectControl,
+                    isPlayingAudio: ch.isPlayingAudio,
+                    isTapActive: diag.isActive,
+                    isPermissionBlocked: true
+                )
+            } else if diag.maxPeakSample >= 1e-6 && ch.isPermissionBlocked {
+                self.appChannels[idx] = AppAudioChannel(
+                    id: ch.id,
+                    name: ch.name,
+                    pid: ch.pid,
+                    volume: ch.volume,
+                    isMuted: ch.isMuted,
+                    supportsDirectControl: ch.supportsDirectControl,
+                    isPlayingAudio: ch.isPlayingAudio,
+                    isTapActive: diag.isActive,
+                    isPermissionBlocked: false
+                )
+                if self.lastTapError == AppSettings.shared.t("audio.tap_silent_permission_error") {
+                    self.lastTapError = nil
+                }
+            }
         }
     }
 
@@ -306,12 +521,15 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         DispatchQueue.main.async {
             if let error = error {
                 self.lastTapError = error
-            } else if active || !AudioGainMath.needsProcessTap(volume: self.desiredVolumes[bundleID] ?? 1.0, isMuted: self.desiredMutes[bundleID] ?? false) {
-                self.lastTapError = nil
+            } else if !AudioGainMath.needsProcessTap(volume: self.desiredVolumes[bundleID] ?? 1.0, isMuted: self.desiredMutes[bundleID] ?? false) {
+                if self.lastTapError == AppSettings.shared.t("audio.tap_silent_permission_error") {
+                    self.lastTapError = nil
+                }
             }
             if let idx = self.appChannels.firstIndex(where: { $0.id == bundleID }) {
                 let ch = self.appChannels[idx]
-                if ch.isTapActive != active {
+                let blocked = active ? ch.isPermissionBlocked : false
+                if ch.isTapActive != active || ch.isPermissionBlocked != blocked {
                     self.appChannels[idx] = AppAudioChannel(
                         id: ch.id,
                         name: ch.name,
@@ -320,7 +538,8 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                         isMuted: ch.isMuted,
                         supportsDirectControl: ch.supportsDirectControl,
                         isPlayingAudio: ch.isPlayingAudio,
-                        isTapActive: active
+                        isTapActive: active,
+                        isPermissionBlocked: blocked
                     )
                 }
             }
@@ -355,6 +574,7 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         ]
 
         var activePIDs = Set<pid_t>()
+        var connectedOwnerPIDs = Set<pid_t>()
         var activeBundles = Set<String>()
         var activeTapIDs = Set<String>()
         let hasProcessTap: Bool
@@ -362,11 +582,17 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             hasProcessTap = true
             let info = Self.readActiveAudioProcesses()
             activePIDs = info.pids
+            connectedOwnerPIDs = info.connectedOwnerPIDs
             activeBundles = info.bundleIDs
             activeTapIDs = ProcessAudioTapController.shared.activeBundleIDs()
         } else {
             hasProcessTap = false
         }
+
+        stateLock.lock()
+        let volumesSnapshot = desiredVolumes
+        let mutesSnapshot = desiredMutes
+        stateLock.unlock()
 
         let existing = Dictionary(uniqueKeysWithValues: appChannels.map { ($0.id, $0) })
         var result: [AppAudioChannel] = []
@@ -375,6 +601,7 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         for app in NSWorkspace.shared.runningApplications {
             guard app.activationPolicy == .regular,
                   let bundleID = app.bundleIdentifier,
+                  bundleID != Bundle.main.bundleIdentifier,
                   !seen.contains(bundleID)
             else { continue }
 
@@ -382,15 +609,23 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             let isPlaying = activePIDs.contains(app.processIdentifier) ||
                 activeBundles.contains(where: { $0 == lower || $0.hasPrefix(lower + ".") }) ||
                 (lower == "com.apple.safari" && activeBundles.contains(where: { $0.hasPrefix("com.apple.webkit") }))
+            let hasAudioConnection = connectedOwnerPIDs.contains(app.processIdentifier)
             let isKnown = commonAudioApps.contains(bundleID)
             let isTapped = activeTapIDs.contains(bundleID)
-            guard isPlaying || isKnown || isTapped else { continue }
+            guard isPlaying || hasAudioConnection || isKnown || isTapped else { continue }
 
             seen.insert(bundleID)
             let prev = existing[bundleID]
             let isDirect = hasProcessTap || knownDirect.contains(bundleID)
-            let initialVol = AudioGainMath.clampVolume(desiredVolumes[bundleID] ?? prev?.volume ?? 1.0)
-            let initialMute = desiredMutes[bundleID] ?? prev?.isMuted ?? false
+            let initialVol = AudioGainMath.clampVolume(volumesSnapshot[bundleID] ?? prev?.volume ?? 1.0)
+            let initialMute = mutesSnapshot[bundleID] ?? prev?.isMuted ?? false
+            var isBlocked = false
+            if #available(macOS 14.2, *), isTapped {
+                isBlocked = ProcessAudioTapController.shared.diagnostics(
+                    for: bundleID,
+                    isAppPlaying: isPlaying
+                ).suspectedPermissionDenied
+            }
             result.append(
                 AppAudioChannel(
                     id: bundleID,
@@ -400,7 +635,8 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                     isMuted: initialMute,
                     supportsDirectControl: isDirect,
                     isPlayingAudio: isPlaying,
-                    isTapActive: isTapped
+                    isTapActive: isTapped,
+                    isPermissionBlocked: isBlocked
                 )
             )
         }
@@ -416,7 +652,7 @@ public final class AudioModule: ObservableObject, ToolkitModule {
     }
 
     @available(macOS 14.2, *)
-    private static func readActiveAudioProcesses() -> (pids: Set<pid_t>, bundleIDs: Set<String>) {
+    private static func readActiveAudioProcesses() -> (pids: Set<pid_t>, connectedOwnerPIDs: Set<pid_t>, bundleIDs: Set<String>) {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -425,15 +661,17 @@ public final class AudioModule: ObservableObject, ToolkitModule {
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
               size > 0
-        else { return ([], []) }
+        else { return ([], [], []) }
 
         let count = Int(size) / MemoryLayout<AudioObjectID>.size
         var list = [AudioObjectID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &list) == noErr else {
-            return ([], [])
+            return ([], [], [])
         }
 
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         var pids = Set<pid_t>()
+        var connectedOwnerPIDs = Set<pid_t>()
         var bundles = Set<String>()
         var runAddr = AudioObjectPropertyAddress(
             mSelector: kAudioProcessPropertyIsRunningOutput,
@@ -451,16 +689,27 @@ public final class AudioModule: ObservableObject, ToolkitModule {
             mElement: kAudioObjectPropertyElementMain
         )
         for obj in list {
+            var pid: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            let gotPID = AudioObjectGetPropertyData(obj, &pidAddr, 0, nil, &pidSize, &pid) == noErr && pid > 0
+            if gotPID && pid == ownPID { continue }
+
+            let ownerPID = gotPID ? ResponsibleProcessResolver.regularAppOwnerPID(of: pid) : nil
+            if let ownerPID = ownerPID {
+                connectedOwnerPIDs.insert(ownerPID)
+            }
+
             var isRunningOut: UInt32 = 0
             var runSize = UInt32(MemoryLayout<UInt32>.size)
             guard AudioObjectGetPropertyData(obj, &runAddr, 0, nil, &runSize, &isRunningOut) == noErr,
                   isRunningOut != 0
             else { continue }
 
-            var pid: pid_t = 0
-            var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            if AudioObjectGetPropertyData(obj, &pidAddr, 0, nil, &pidSize, &pid) == noErr && pid > 0 {
+            if gotPID {
                 pids.insert(pid)
+            }
+            if let ownerPID = ownerPID {
+                pids.insert(ownerPID)
             }
 
             var bid: CFString = "" as CFString
@@ -477,7 +726,7 @@ public final class AudioModule: ObservableObject, ToolkitModule {
                 }
             }
         }
-        return (pids, bundles)
+        return (pids, connectedOwnerPIDs, bundles)
     }
 
     private func startAppleMusicBlocker() {
@@ -527,6 +776,9 @@ public final class AudioModule: ObservableObject, ToolkitModule {
 
         return ids.compactMap { devID in
             let name = deviceName(for: devID) ?? "Audio Device \(devID)"
+            if name == "NotchForge Mixer" || name.hasPrefix("NotchForge Mixer (") {
+                return nil
+            }
             let hasIn = streamChannelCount(for: devID, scope: kAudioDevicePropertyScopeInput) > 0
             let hasOut = streamChannelCount(for: devID, scope: kAudioDevicePropertyScopeOutput) > 0
             guard hasIn || hasOut else { return nil }

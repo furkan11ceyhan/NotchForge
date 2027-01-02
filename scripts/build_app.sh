@@ -73,8 +73,36 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 </plist>
 EOF
 
-echo "==> Ad-hoc signing $APP_BUNDLE..."
-codesign --force --deep --identifier com.notchforge.app --sign - "$APP_BUNDLE"
-codesign --verify --deep --strict "$APP_BUNDLE"
+ENTITLEMENTS="$ROOT_DIR/scripts/NotchForge.entitlements"
+LOCAL_IDENTITY="NotchForge Local Signing"
+SIGN_KC="$HOME/Library/Keychains/notchforge-signing.keychain-db"
+SIGN_KCPASS="notchforge-signing"
+
+can_use_local_identity() {
+    local probe signed=1
+    security unlock-keychain -p "$SIGN_KCPASS" "$SIGN_KC" 2>/dev/null || true
+    probe="$(mktemp)"
+    cp /bin/echo "$probe"
+    if /usr/bin/codesign --force --strip-disallowed-xattrs --sign "$LOCAL_IDENTITY" "$probe" >/dev/null 2>&1; then
+        signed=0
+    fi
+    rm -f "$probe"
+    return $signed
+}
+
+if can_use_local_identity; then
+    echo "==> Signing $APP_BUNDLE with '$LOCAL_IDENTITY'..."
+    /usr/bin/codesign --force --deep --strip-disallowed-xattrs \
+        --identifier com.notchforge.app \
+        --entitlements "$ENTITLEMENTS" \
+        --sign "$LOCAL_IDENTITY" "$APP_BUNDLE"
+else
+    echo "==> Ad-hoc signing $APP_BUNDLE (run scripts/setup_signing.sh for persistent permissions)..."
+    /usr/bin/codesign --force --deep --strip-disallowed-xattrs \
+        --identifier com.notchforge.app \
+        --entitlements "$ENTITLEMENTS" \
+        --sign - "$APP_BUNDLE"
+fi
+/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Done: $APP_BUNDLE"

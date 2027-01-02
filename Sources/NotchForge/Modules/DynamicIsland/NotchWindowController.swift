@@ -170,6 +170,13 @@ public final class NotchWindowController: NSObject {
             }
             .store(in: &cancellables)
 
+        IslandState.shared.$activeHUD
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateMousePassthrough()
+            }
+            .store(in: &cancellables)
+
         NowPlayingService.shared.$isPlaying
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncCompactIdleState() }
@@ -302,7 +309,12 @@ public final class NotchWindowController: NSObject {
             let h = geom.notchHeight + geom.topInset + 14
             return CGRect(x: frame.midX - w / 2, y: frame.maxY - h, width: w, height: h)
         case .compact:
-            let w = (state.activeHUD != nil ? max(geom.notchWidth + 190, 360) : geom.notchWidth + 116) + 20
+            if state.activeHUD != nil {
+                let w = max(geom.notchWidth + 160, 348) + 20
+                let h = geom.hasPhysicalNotch ? (geom.notchHeight + 60) : (60 + geom.topInset)
+                return CGRect(x: frame.midX - w / 2, y: frame.maxY - h, width: w, height: h)
+            }
+            let w = geom.notchWidth + 116 + 20
             let h = geom.notchHeight + geom.topInset + 18
             return CGRect(x: frame.midX - w / 2, y: frame.maxY - h, width: w, height: h)
         case .expanded:

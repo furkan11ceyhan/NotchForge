@@ -237,6 +237,7 @@ public struct MenuBarPopoverView: View {
                     let isSelected = activeSection == sec
                     Button {
                         ui.selectedSection = sec
+                        if sec == .audio { audio.refreshAll() }
                         if sec == .windows { win.refreshWindows() }
                         if sec == .cleaner { cleaner.refreshMemoryBreakdown() }
                     } label: {
@@ -660,25 +661,38 @@ public struct MenuBarPopoverView: View {
                     }
 
                     if let tapError = audio.lastTapError {
+                        let isSilentError = tapError == settings.t("audio.tap_silent_permission_error")
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top, spacing: 6) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .font(.system(size: 11))
                                     .foregroundStyle(DarkTheme.orange)
-                                Text("\(settings.t("audio.tap_permission_error")) (\(tapError))")
+                                Text(isSilentError ? tapError : "\(settings.t("audio.tap_permission_error")) (\(tapError))")
                                     .font(.system(size: 10))
-                                    .foregroundStyle(.white.opacity(0.82))
+                                    .foregroundStyle(.white.opacity(0.85))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Button(settings.t("audio.open_audio_privacy")) {
-                                audio.openAudioCapturePrivacySettings()
+                            HStack(spacing: 6) {
+                                Button(settings.t("audio.request_audio_privacy")) {
+                                    audio.requestAudioCapturePermission()
+                                }
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(DarkTheme.orange.opacity(0.25), in: Capsule())
+                                .foregroundStyle(DarkTheme.orange)
+                                .buttonStyle(.plain)
+
+                                Button(settings.t("audio.open_audio_privacy")) {
+                                    audio.openAudioCapturePrivacySettings()
+                                }
+                                .font(.system(size: 10, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.1), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.82))
+                                .buttonStyle(.plain)
                             }
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(DarkTheme.orange.opacity(0.22), in: Capsule())
-                            .foregroundStyle(DarkTheme.orange)
-                            .buttonStyle(.plain)
                         }
                         .padding(8)
                         .background(DarkTheme.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -694,7 +708,14 @@ public struct MenuBarPopoverView: View {
                                 Text(ch.name)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .lineLimit(1)
-                                if ch.isTapActive {
+                                if ch.isPermissionBlocked {
+                                    Text("IZIN")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(DarkTheme.orange.opacity(0.22), in: Capsule())
+                                        .foregroundStyle(DarkTheme.orange)
+                                } else if ch.isTapActive {
                                     Text("TAP")
                                         .font(.system(size: 8.5, weight: .bold))
                                         .padding(.horizontal, 5)

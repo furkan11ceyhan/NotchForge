@@ -216,6 +216,8 @@ public enum L10n {
         "audio.mixer": ("Uygulama Bazlı Ses Mikseri", "Per-App Volume Mixer"),
         "audio.mixer_note": ("CoreAudio Process Tap ile tüm uygulamalar için %0–%200 arası bağımsız ses ve susturma kontrolü.", "Independent 0%–200% volume and mute control for all apps via CoreAudio Process Tap."),
         "audio.tap_permission_error": ("Uygulama bazlı ses kontrolü için Sistem Ses Kaydı izni gerekiyor.", "System Audio Recording permission is required for per-app volume control."),
+        "audio.tap_silent_permission_error": ("macOS uygulama sesine sessiz akış gönderiyor. Sistem Ayarları → Gizlilik ve Güvenlik → Ekran ve Sistem Ses Kaydı → Yalnızca Sistem Ses Kaydı bölümünde NotchForge'u açın (güncelleme sonrası kapatıp tekrar açın).", "macOS is sending silence to the app audio tap. Enable NotchForge under System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only (toggle off and back on after updating)."),
+        "audio.request_audio_privacy": ("İzin İste", "Request Permission"),
         "audio.open_audio_privacy": ("Ses Kaydı İznini Aç", "Open Audio Recording Settings"),
         "audio.block_apple_music": ("Apple Music otomatik açılışını engelle", "Block Apple Music auto-launch"),
         "audio.blocked_toast": ("Apple Music engellendi", "Apple Music blocked"),
