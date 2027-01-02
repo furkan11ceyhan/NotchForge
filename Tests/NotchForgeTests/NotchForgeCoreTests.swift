@@ -414,6 +414,39 @@ struct NotchForgeCoreTests {
         #expect(!AudioGainMath.processMatchesApp(processBundleID: "com.spotify.client", processPID: 999, appBundleID: "com.google.Chrome", appPID: 100))
     }
 
+    // MARK: - TimerSoundSynthesizer
+    @Test("TimerSoundSynthesizer clamps settings and produces valid WAV for synthesized presets")
+    func timerSoundSynthesizerProducesValidWAV() {
+        #expect(TimerSoundSynthesizer.clampVolume(-0.2) == 0.0)
+        #expect(TimerSoundSynthesizer.clampVolume(0.65) == 0.65)
+        #expect(TimerSoundSynthesizer.clampVolume(1.5) == 1.0)
+        #expect(TimerSoundSynthesizer.clampRepeatCount(0) == 1)
+        #expect(TimerSoundSynthesizer.clampRepeatCount(3) == 3)
+        #expect(TimerSoundSynthesizer.clampRepeatCount(9) == 5)
+
+        let synthPresets: [TimerSoundPreset] = [.pomodoroBell, .zenChime, .digitalAlarm, .crystalArpeggio]
+        for preset in synthPresets {
+            #expect(preset.systemSoundFileName == nil)
+            let wav = TimerSoundSynthesizer.synthesizeWAV(preset: preset)
+            #expect(wav != nil)
+            if let data = wav {
+                #expect(data.count > 44000)
+                let riff = String(data: data.subdata(in: 0..<4), encoding: .ascii)
+                let wave = String(data: data.subdata(in: 8..<12), encoding: .ascii)
+                #expect(riff == "RIFF")
+                #expect(wave == "WAVE")
+                let payload = data.subdata(in: 44..<min(data.count, 44 + 4096))
+                #expect(payload.contains(where: { $0 != 0 }))
+            }
+        }
+
+        let sysPresets: [TimerSoundPreset] = [.systemGlass, .systemHero, .systemPing, .systemSubmarine, .systemTink]
+        for preset in sysPresets {
+            #expect(preset.systemSoundFileName != nil)
+            #expect(TimerSoundSynthesizer.synthesizeWAV(preset: preset) == nil)
+        }
+    }
+
     // MARK: - ModuleCatalog & L10n
     @Test("ModuleCatalog has all 8 modules and valid presets")
     func modulePresetsAndCatalog() {

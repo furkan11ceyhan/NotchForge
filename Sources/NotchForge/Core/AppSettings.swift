@@ -85,6 +85,12 @@ public final class AppSettings: ObservableObject {
     @Published public var islandScreenMode: IslandScreenMode { didSet { persist("islandScreenMode", islandScreenMode.rawValue) } }
     @Published public var islandEnabledTabs: [IslandTab] { didSet { persistCodable("islandEnabledTabs", islandEnabledTabs.map(\.rawValue)) } }
 
+    // Focus / Pomodoro Timer Sound
+    @Published public var timerSoundEnabled: Bool { didSet { persist("timerSoundEnabled", timerSoundEnabled) } }
+    @Published public var timerSoundPreset: TimerSoundPreset { didSet { persist("timerSoundPreset", timerSoundPreset.rawValue) } }
+    @Published public var timerSoundVolume: Double { didSet { persist("timerSoundVolume", TimerSoundSynthesizer.clampVolume(timerSoundVolume)) } }
+    @Published public var timerSoundRepeatCount: Int { didSet { persist("timerSoundRepeatCount", TimerSoundSynthesizer.clampRepeatCount(timerSoundRepeatCount)) } }
+
     // System Monitor
     @Published public var menuBarShowCPU: Bool { didSet { persist("menuBarShowCPU", menuBarShowCPU) } }
     @Published public var menuBarShowRAM: Bool { didSet { persist("menuBarShowRAM", menuBarShowRAM) } }
@@ -169,6 +175,13 @@ public final class AppSettings: ObservableObject {
         } else {
             self.islandEnabledTabs = IslandTab.allCases
         }
+
+        self.timerSoundEnabled = store.object(forKey: "timerSoundEnabled") as? Bool ?? true
+        self.timerSoundPreset = store.string(forKey: "timerSoundPreset").flatMap(TimerSoundPreset.init(rawValue:)) ?? .pomodoroBell
+        let savedTimerVol = store.object(forKey: "timerSoundVolume") as? Double ?? 0.85
+        self.timerSoundVolume = TimerSoundSynthesizer.clampVolume(savedTimerVol)
+        let savedTimerRepeat = store.object(forKey: "timerSoundRepeatCount") as? Int ?? 2
+        self.timerSoundRepeatCount = TimerSoundSynthesizer.clampRepeatCount(savedTimerRepeat)
 
         self.menuBarShowCPU = store.object(forKey: "menuBarShowCPU") as? Bool ?? true
         self.menuBarShowRAM = store.object(forKey: "menuBarShowRAM") as? Bool ?? false

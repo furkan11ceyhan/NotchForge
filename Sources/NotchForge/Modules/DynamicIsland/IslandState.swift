@@ -52,11 +52,21 @@ public final class IslandState: ObservableObject {
     @Published public var timerDurationSeconds: Int = 25 * 60
     @Published public var timerRemainingSeconds: Int = 25 * 60
     @Published public var timerRunning: Bool = false
+    @Published public var showTimerSoundControls: Bool = false
+    @Published public private(set) var isTimerRinging: Bool = false
 
     private var hudDismissWorkItem: DispatchWorkItem?
     private var focusTimer: Timer?
+    private var cancellables = Set<AnyCancellable>()
 
-    private init() {}
+    private init() {
+        TimerSoundPlayer.shared.$isPlaying
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] playing in
+                self?.isTimerRinging = playing
+            }
+            .store(in: &cancellables)
+    }
 
     public func postHUD(_ notification: IslandHUDNotification) {
         DispatchQueue.main.async { [weak self] in
@@ -97,6 +107,7 @@ public final class IslandState: ObservableObject {
     }
 
     public func setTimerPreset(minutes: Int) {
+        TimerSoundPlayer.shared.stop()
         pauseTimer()
         timerDurationSeconds = max(60, minutes * 60)
         timerRemainingSeconds = timerDurationSeconds
@@ -111,6 +122,7 @@ public final class IslandState: ObservableObject {
     }
 
     public func startTimer() {
+        TimerSoundPlayer.shared.stop()
         if timerRemainingSeconds <= 0 {
             timerRemainingSeconds = timerDurationSeconds
         }
@@ -128,18 +140,29 @@ public final class IslandState: ObservableObject {
             } else {
                 self.timerRemainingSeconds = 0
                 self.pauseTimer()
-                NSSound(named: "Glass")?.play()
+                let settings = AppSettings.shared
+                if settings.timerSoundEnabled {
+                    TimerSoundPlayer.shared.play(
+                        preset: settings.timerSoundPreset,
+                        volume: settings.timerSoundVolume,
+                        repeatCount: settings.timerSoundRepeatCount
+                    )
+                }
                 self.postHUD(
                     IslandHUDNotification(
-                        symbolName: "timer",
-                        title: AppSettings.shared.t("timer.finished"),
-                        subtitle: AppSettings.shared.t("timer.title"),
+                        symbolName: "bell.badge.fill",
+                        title: settings.t("timer.finished"),
+                        subtitle: settings.t("timer.title"),
                         accentColor: .orange,
-                        duration: 4.0
+                        duration: 5.0
                     )
                 )
             }
         }
+    }
+
+    public func stopTimerAlarm() {
+        TimerSoundPlayer.shared.stop()
     }
 
     public func pauseTimer() {
@@ -149,12 +172,14 @@ public final class IslandState: ObservableObject {
     }
 
     public func resetTimer() {
+        TimerSoundPlayer.shared.stop()
         pauseTimer()
         timerRemainingSeconds = timerDurationSeconds
     }
 
     public func stopAllTimers() {
         hudDismissWorkItem?.cancel()
+        TimerSoundPlayer.shared.stop()
         pauseTimer()
     }
 }

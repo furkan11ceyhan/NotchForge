@@ -62,6 +62,7 @@ public struct SettingsView: View {
     @ObservedObject var manager = ModuleManager.shared
     @ObservedObject var permissions = PermissionManager.shared
     @ObservedObject var cleaner = CacheCleanerModule.shared
+    @ObservedObject var soundPlayer = TimerSoundPlayer.shared
     @ObservedObject var ui = SettingsUIState.shared
 
     public init() {}
@@ -241,6 +242,47 @@ public struct SettingsView: View {
                     ))
                 }
             }
+
+            Divider()
+            Text(settings.t("timer.title")).font(.headline)
+            Toggle(settings.t("timer.sound_enabled"), isOn: $settings.timerSoundEnabled)
+
+            Picker(settings.t("timer.sound_choice"), selection: $settings.timerSoundPreset) {
+                ForEach(TimerSoundPreset.allCases) { preset in
+                    Text(settings.t(preset.labelKey)).tag(preset)
+                }
+            }
+            .disabled(!settings.timerSoundEnabled)
+
+            HStack {
+                Text("\(settings.t("timer.sound_volume")): \(Int((settings.timerSoundVolume * 100).rounded()))%")
+                Slider(value: $settings.timerSoundVolume, in: 0...1.0, step: 0.05)
+                    .disabled(!settings.timerSoundEnabled)
+            }
+
+            Picker(settings.t("timer.sound_repeat"), selection: $settings.timerSoundRepeatCount) {
+                Text("1x").tag(1)
+                Text("2x").tag(2)
+                Text("3x").tag(3)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
+            .disabled(!settings.timerSoundEnabled)
+
+            Button {
+                if soundPlayer.isPlaying {
+                    soundPlayer.stop()
+                } else {
+                    soundPlayer.playPreview(preset: settings.timerSoundPreset, volume: settings.timerSoundVolume)
+                }
+            } label: {
+                Label(
+                    soundPlayer.isPlaying ? settings.t("timer.sound_stop") : settings.t("timer.sound_preview"),
+                    systemImage: soundPlayer.isPlaying ? "stop.fill" : "speaker.wave.2.fill"
+                )
+            }
+            .buttonStyle(.bordered)
+            .disabled(!settings.timerSoundEnabled && !soundPlayer.isPlaying)
         }
     }
 
